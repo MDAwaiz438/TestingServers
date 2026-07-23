@@ -15,9 +15,15 @@ app.add_middleware(
 
 extractor = VidnestExtractor()
 
+from fastapi.responses import FileResponse
+
 @app.get("/")
 def read_root():
-    return {"status": "online", "message": "VidNest Extractor API is running."}
+    return {"status": "online", "message": "VidNest Extractor API is running.", "tester": "/test"}
+
+@app.get("/test")
+def serve_test_player():
+    return FileResponse('test_player.html')
 
 @app.get("/health")
 def health_check():
