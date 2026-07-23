@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VidNest Stream Tester</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #0f111a;
+            color: white;
+            padding: 2rem;
+            max-width: 900px;
+            margin: 0 auto;
+        }
+        video {
+            width: 100%;
+            border-radius: 8px;
+            background: #000;
+            margin-top: 1rem;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+            aspect-ratio: 16/9;
+        }
+        .controls-card {
+            background: #1a1b26;
+            padding: 1.5rem;
+            border-radius: 8px;
+            border: 1px solid #333;
+            margin-bottom: 2rem;
+        }
+        .form-row {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 1rem;
+            align-items: flex-end;
+        }
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1;
+        }
+        label {
+            font-size: 0.85rem;
+            color: #a9b1d6;
+            margin-bottom: 0.4rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        input, select, button {
+            padding: 0.6rem 1rem;
+            border-radius: 4px;
+            border: 1px solid #333;
+            background: #0f111a;
+            color: white;
+            font-size: 1rem;
+        }
+        button {
+            background: #007acc;
+            border-color: #007acc;
+            cursor: pointer;
+            font-weight: bold;
+            padding: 0.6rem 1.5rem;
+            transition: all 0.2s;
+        }
+        button:hover { background: #005f9e; }
+        button:disabled { background: #444; border-color: #444; cursor: not-allowed; }
+        .log {
+            margin-top: 1rem;
+            padding: 1rem;
+            background: #1a1b26;
+            border-radius: 4px;
+            font-family: monospace;
+            color: #a9b1d6;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .error { color: #f7768e; }
+        .success { color: #9ece6a; }
+        .tv-fields { display: none; }
+    </style>
+</head>
+<body>
+
+    <h1>VidNest Dynamic Tester</h1>
+    <p>Fetch direct MP4 streams dynamically from your local FastAPI backend.</p>
+    
+    <div class="controls-card">
+        <div class="form-row">
+            <div class="input-group" style="flex-grow: 0; min-width: 150px;">
+                <label>Media Type</label>
+                <select id="mediaType" onchange="toggleFields()">
+                    <option value="movie">Movie</option>
+                    <option value="tv">TV Show</option>
+                </select>
+            </div>
+            
+            <div class="input-group">
+                <label>TMDB ID</label>
+                <input type="text" id="tmdbId" placeholder="e.g. 533535" value="533535">
+            </div>
+            
+            <div class="input-group tv-fields" id="seasonGroup">
+                <label>Season</label>
+                <input type="number" id="seasonId" value="1" min="1">
+            </div>
+            
+            <div class="input-group tv-fields" id="episodeGroup">
+                <label>Episode</label>
+                <input type="number" id="episodeId" value="1" min="1">
+            </div>
+
+            <button id="fetchBtn" onclick="fetchAndPlay()">Fetch & Play</button>
+        </div>
+    </div>
+
+    <video id="videoPlayer" controls></video>
+    
+    <div class="log" id="logBox">Waiting for input...</div>
+
+    <script>
+        const video = document.getElementById('videoPlayer');
+        const mediaType = document.getElementById('mediaType');
+        const tmdbId = document.getElementById('tmdbId');
+        const seasonId = document.getElementById('seasonId');
+        const episodeId = document.getElementById('episodeId');
+        const fetchBtn = document.getElementById('fetchBtn');
+        const logBox = document.getElementById('logBox');
+
+        function log(msg, type = 'normal') {
+            const el = document.createElement('div');
+            el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            if (type === 'error') el.className = 'error';
+            if (type === 'success') el.className = 'success';
+            logBox.prepend(el);
+        }
+
+        function toggleFields() {
+            const isTv = mediaType.value === 'tv';
+            document.getElementById('seasonGroup').style.display = isTv ? 'flex' : 'none';
+            document.getElementById('episodeGroup').style.display = isTv ? 'flex' : 'none';
+            // Set defaults for easy testing
+            if (isTv && tmdbId.value === '533535') tmdbId.value = '1396'; // Breaking Bad
+            if (!isTv && tmdbId.value === '1396') tmdbId.value = '533535'; // Deadpool
+        }
+
+        async function fetchAndPlay() {
+            const type = mediaType.value;
+            const id = tmdbId.value.trim();
+            if (!id) {
+                log('Please enter a TMDB ID', 'error');
+                return;
+            }
+
+            fetchBtn.disabled = true;
+            video.pause();
+            video.src = '';
+            
+            let apiUrl = `${window.location.origin}/extract/${type}/${id}`;
+            if (type === 'tv') {
+                apiUrl += `/${seasonId.value}/${episodeId.value}`;
+            }
+
+            log(`Fetching metadata from local API: ${apiUrl}...`);
+
+            try {
+                const response = await fetch(apiUrl);
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || `Server error: ${response.status}`);
+                }
+
+                if (!data.streams || data.streams.length === 0) {
+                    throw new Error('No streams returned from API.');
+                }
+
+                log(`Successfully fetched ${data.streams.length} total streams.`, 'success');
+
+                // Filter out HLS/M3U8 streams, strictly look for MP4
+                const mp4Stream = data.streams.find(s => s.type === 'mp4' || s.url.includes('.mp4'));
+
+                if (!mp4Stream) {
+                    throw new Error('No valid MP4 stream found. Only HLS available.');
+                }
+
+                log(`Found MP4 Stream (${mp4Stream.language}): ${mp4Stream.url}`);
+                log('Loading MP4 stream into player...', 'success');
+
+                video.src = mp4Stream.url;
+                video.oncanplay = () => {
+                    log('MP4 loaded and ready to play!', 'success');
+                    video.play().catch(e => log(`Autoplay prevented: ${e.message}`, 'error'));
+                };
+                video.onerror = () => {
+                    log('Failed to load MP4 stream (Check network tab for CORS/403).', 'error');
+                }
+
+            } catch (error) {
+                log(`Error: ${error.message}`, 'error');
+            } finally {
+                fetchBtn.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
